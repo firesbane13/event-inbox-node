@@ -1,0 +1,10 @@
+{
+  "event_id": "evt_01JEXAMPLE",
+  "type": "device.reading.uploaded",
+  "occurred_at": "2026-09-21T14:02:11.000Z",
+  "device_id": "dev_thermostat_garage",
+  "reading": {
+    "value": 21.5,
+    "unit": "celsius"
+  }
+}

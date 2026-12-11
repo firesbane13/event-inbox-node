@@ -1,9 +1,9 @@
 const { createServer } = require("node:http");
 const { Database } = require("node:sqlite");
 
-const db = new Database("event-inbox.db");
+const db = new Database(process.env.DATABASE_PATH || "event-inbox.db");
 
-const port = 3000;
+const port = Number(process.env.PORT) || 3000;
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS inbox_events (
