@@ -35,16 +35,13 @@ const server = createServer((request, response) => {
    * Handles the end event from the request.
    */
   request.on("end", () => {
-    /**
-     * Logs the length of the chunks and the chunks to the console.
-     */
-    console.log(chunks.length);
-    console.log(chunks);
+    let message = null;
+    let statusCode = 200;
 
     /**
      * Handles the events request.
      */
-    if (request.url === "/events") {
+    if (request.url === "/events" && request.method === "POST") {
       /**
        * Handles the error event from the request.
        */
@@ -58,32 +55,33 @@ const server = createServer((request, response) => {
          * Parses the body as a JSON object.
          */
         const event = JSON.parse(body);
-
-        let error = null;
         
         /**
          * Handles the event request.
          */
-        if (request.url === "/events") {
-          console.log(body);
-          handleResponse(response, 200, "Event received");
+        if (event.note) {
+          statusCode = 200;
+          message = event.note;
         } else {
-          error = "Not Found";
+          statusCode = 400;
+          message = "Bad Request";
         }
       } catch (error) {
         console.error(error);
-        error = "Not Found";
+        statusCode = 400;
+        handleResponse(response, statusCode, "Bad Request");
       }
     } else {
-      error = "Not Found";
+      message = "Not Found";
+      statusCode = 404;
     }
 
     /**
      * Handles the error if it exists.
      */
-    if (error) {
-      console.error(error);
-      handleResponse(response, 500, "Internal Server Error");
+    if (message) {
+      console.error(message);
+      handleResponse(response, statusCode, message);
     }
 
   });
