@@ -1,6 +1,35 @@
 const { createServer } = require("node:http");
+const { Database } = require("node:sqlite");
+
+const db = new Database("event-inbox.db");
 
 const port = 3000;
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS inbox_events (
+    event_id TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
+    received_at TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS readings (
+    event_id TEXT PRIMARY KEY REFERENCES inbox_events(event_id),
+    device_id TEXT NOT NULL,
+    value REAL NOT NULL,
+    unit TEXT NOT NULL,
+    occurred_at TEXT NOT NULL
+  );
+`);
+
+const insertInbox = db.prepare(`
+  INSERT INTO inbox_events (event_id, type, received_at, payload_json)
+  VALUES (?, ?, ?, ?)
+`);
+
+const insertReading = db.prepare(`
+  INSERT INTO readings (event_id, device_id, value, unit, occurred_at)
+  VALUES (?, ?, ?, ?, ?)
+`);
 
 /**
  * Handles the response to the client.
@@ -10,9 +39,7 @@ const port = 3000;
  */
 function handleResponse(response, statusCode, message) {
   response.writeHead(statusCode, { "content-type": "application/json" });
-  response.end(JSON.stringify({
-    message,
-  }));
+  response.end(JSON.stringify(message));
 }
 
 /**
@@ -29,6 +56,12 @@ const server = createServer((request, response) => {
 
   // Integer to store the length of the chunks of data from the request.
   let chunkLength = 0;
+
+  // String to store the message to send to the client.
+  let message = null;
+
+  // String to store the event_id to send to the client.
+  let acceptedId = null;
 
   /**
    * Handles the data event from the request.
@@ -54,7 +87,8 @@ const server = createServer((request, response) => {
         /**
          * Handles the error if the chunk is too large.
          */
-        handleResponse(response, 413, "Chunk is too large");
+        message = { error: "chunk_too_large" };
+        handleResponse(response, 413, message);
         finished = true;
       }
     }
@@ -64,8 +98,6 @@ const server = createServer((request, response) => {
    * Handles the end event from the request.
    */
   request.on("end", () => {
-    // String to store the message to send to the client.
-    let message = null;
 
     // Integer to store the status code to send to the client.
     let statusCode = 200;
@@ -95,30 +127,87 @@ const server = createServer((request, response) => {
          */
         const event = JSON.parse(body);
         
+        acceptedId = event.event_id;
+
         /**
          * Handles the event request.
          */
-        if (event.note && typeof event.note === "string" && event.note.length <= 200 && event.note.length >= 1) {
+        if (typeof event.event_id == "string" && 
+            event.event_id.length > 0 &&
+            typeof event.type == "string" && 
+            event.type.length > 0 &&
+            event.type === "device.reading.uploaded" &&
+            typeof event.occurred_at == "string" && 
+            event.occurred_at.endsWith("Z") &&
+            Number.isFinite(new Date(event.occurred_at).getTime()) &&
+            typeof event.device_id == "string" && 
+            event.device_id.length > 0 &&
+            typeof event.reading == "object" &&
+            event.reading !== null &&
+            Number.isFinite(event.reading.value) &&
+            typeof event.reading.unit == "string" &&
+            event.reading.unit.length > 0 ) {
           statusCode = 200;
-          message = event.note;
+
+          message = { event_id: event.event_id, status: "accepted" };
+
+          const payload = {
+            event_id: event.event_id,
+            type: event.type,
+            occurred_at: event.occurred_at,
+            device_id: event.device_id,
+            reading: {
+              value: event.reading.value,
+              unit: event.reading.unit,
+            },
+          };
+          db.exec("BEGIN IMMEDIATE");
+          try {
+            insertInbox.run(
+              event.event_id,
+              event.type,
+              new Date().toISOString(),
+              JSON.stringify(payload)
+            );
+            insertReading.run(
+              event.event_id,
+              event.device_id,
+              event.reading.value,
+              event.reading.unit,
+              event.occurred_at
+            );
+            db.exec("COMMIT");
+          } catch (error) {
+            if (db.isTransaction) {
+              db.exec("ROLLBACK");
+            }
+            throw error;
+          }
         } else {
           statusCode = 400;
-          message = "Bad Request";
+          message = { error: "invalid_event" };
         }
       } catch (error) {
         /**
          * Handles the error if it exists.
          */
-        console.error(error);
-        statusCode = 400;
-        handleResponse(response, statusCode, "Bad Request");
+        if (error.errcode === 1555) {
+          statusCode = 200;
+          message = { event_id: acceptedId, status: "accepted" };
+        } else if (error.code === "ERR_SQLITE_ERROR") {
+          statusCode = 500;
+          message = { error: "internal" };
+        } else {
+          statusCode = 400;
+          message = { error: "invalid_event" };
+        }
       }
     } else {
       /**
        * Handles the error if the request is not found.
        */
-      message = "Not Found";
       statusCode = 404;
+      message = { error: "not_found" };
     }
 
     /**
