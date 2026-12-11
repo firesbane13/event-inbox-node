@@ -21,22 +21,61 @@ function handleResponse(response, statusCode, message) {
  * @param {http.ServerResponse} response - The response object.
  */
 const server = createServer((request, response) => {
+  // Array to store the chunks of data from the request.
   const chunks = [];
+
+  // Boolean to check if the request is finished.
+  let finished = false;
+
+  // Integer to store the length of the chunks of data from the request.
+  let chunkLength = 0;
 
   /**
    * Handles the data event from the request.
    * @param {Buffer} chunk - The chunk of data from the request.
    */
   request.on("data", (chunk) => {
-    chunks.push(chunk);
+    // Adds the length of the chunk to the chunkLength variable.
+    chunkLength += chunk.length;
+    
+    /**
+     * Checks if the request is finished.
+     */
+    if (finished === false) {
+      /**
+       * Checks if the chunk length is greater than 0 and less than or equal to 1024.
+       */
+      if (chunkLength > 0 && chunkLength <= 1024) {
+        /**
+         * Pushes the chunk to the chunks array.
+         */
+        chunks.push(chunk);
+      } else {
+        /**
+         * Handles the error if the chunk is too large.
+         */
+        handleResponse(response, 413, "Chunk is too large");
+        finished = true;
+      }
+    }
   });
 
   /**
    * Handles the end event from the request.
    */
   request.on("end", () => {
+    // String to store the message to send to the client.
     let message = null;
+
+    // Integer to store the status code to send to the client.
     let statusCode = 200;
+
+    // Checks if the request is finished.
+    if (finished) {
+      request.destroy();
+
+      return;
+    }
 
     /**
      * Handles the events request.
@@ -59,7 +98,7 @@ const server = createServer((request, response) => {
         /**
          * Handles the event request.
          */
-        if (event.note) {
+        if (event.note && typeof event.note === "string" && event.note.length <= 200 && event.note.length >= 1) {
           statusCode = 200;
           message = event.note;
         } else {
@@ -67,11 +106,17 @@ const server = createServer((request, response) => {
           message = "Bad Request";
         }
       } catch (error) {
+        /**
+         * Handles the error if it exists.
+         */
         console.error(error);
         statusCode = 400;
         handleResponse(response, statusCode, "Bad Request");
       }
     } else {
+      /**
+       * Handles the error if the request is not found.
+       */
       message = "Not Found";
       statusCode = 404;
     }
@@ -87,6 +132,9 @@ const server = createServer((request, response) => {
   });
 });
 
+/**
+ * Listens for events and logs them to the console.
+ */
 server.listen(port, "127.0.0.1", () => {
   console.log(`listening on ${port}`);
 });
